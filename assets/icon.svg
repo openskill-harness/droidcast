@@ -1,0 +1,43 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3EC6B8"/>
+      <stop offset="0.55" stop-color="#2AA6C9"/>
+      <stop offset="1" stop-color="#2A6FE0"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#E8F2FF"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="18" stdDeviation="26" flood-color="#0b2a4a" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+
+  <!-- app background squircle -->
+  <rect x="0" y="0" width="1024" height="1024" rx="232" ry="232" fill="url(#bg)"/>
+
+  <!-- large screen (monitor / tablet) -->
+  <g filter="url(#shadow)">
+    <rect x="215" y="250" width="470" height="360" rx="44" ry="44" fill="url(#screen)"/>
+    <rect x="215" y="250" width="470" height="360" rx="44" ry="44" fill="none" stroke="#B9D4F5" stroke-width="6"/>
+    <!-- monitor stand -->
+    <rect x="418" y="610" width="64" height="60" fill="#DCE9FB"/>
+    <rect x="360" y="668" width="180" height="26" rx="13" fill="#CBDDF6"/>
+  </g>
+
+  <!-- phone overlapping bottom-right -->
+  <g filter="url(#shadow)">
+    <rect x="565" y="415" width="240" height="415" rx="46" ry="46" fill="#1E2A3A"/>
+    <rect x="587" y="445" width="196" height="355" rx="24" ry="24" fill="url(#screen)"/>
+    <circle cx="685" cy="815" r="7" fill="#5A6B80"/>
+    <rect x="655" cy="0" y="432" width="60" height="8" rx="4" fill="#5A6B80"/>
+  </g>
+
+  <!-- mirroring double arrows (circular sync) centered -->
+  <g stroke="#2A6FE0" stroke-width="34" stroke-linecap="round" fill="none">
+    <path d="M 430 470 A 90 90 0 1 1 430 610"/>
+  </g>
+  <polygon points="430,432 430,508 476,470" fill="#2A6FE0"/>
+  <polygon points="500,648 500,572 454,610" fill="#2A6FE0"/>
+</svg>

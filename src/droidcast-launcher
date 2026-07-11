@@ -1,0 +1,198 @@
+#!/bin/bash
+# scrcpy 런처 — 유선/무선 선택 메뉴 + 무선 페어링 흐름
+# GUI 앱은 셸 PATH를 물려받지 않으므로 직접 지정한다.
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+
+SCRCPY="$(command -v scrcpy)"
+ADB="$(command -v adb)"
+HERE="$(cd "$(dirname "$0")/../Resources" && pwd)"
+PAIRDLG="$HERE/pair-dialog"
+
+CFG_DIR="$HOME/Library/Application Support/scrcpy-launcher"
+CFG="$CFG_DIR/last.conf"
+LAST_IP=""; LAST_PORT=""; LAST_CONNECT=""
+[ -f "$CFG" ] && . "$CFG" 2>/dev/null
+
+notify() { osascript -e "display notification \"$1\" with title \"scrcpy\"" >/dev/null 2>&1; }
+dialog() { osascript -e "display dialog \"$1\" buttons {\"확인\"} default button 1 with icon caution with title \"scrcpy\"" >/dev/null 2>&1; }
+
+# ── 진단 로그 (증거 수집용) ──
+DBG="$CFG_DIR/debug.log"
+dbg() { mkdir -p "$CFG_DIR" 2>/dev/null; echo "[$(date '+%H:%M:%S')] $*" >> "$DBG"; }
+dbg_devices() { dbg "adb devices: [$("$ADB" devices 2>/dev/null | awk 'NR>1&&NF{printf "%s(%s) ",$1,$2}')]"; }
+
+save_cfg() {  # $1=ip $2=port [$3=connect]
+  mkdir -p "$CFG_DIR"
+  {
+    echo "LAST_IP=\"$1\""
+    echo "LAST_PORT=\"$2\""
+    echo "LAST_CONNECT=\"${3:-$LAST_CONNECT}\""
+  } > "$CFG"
+}
+
+if [ -z "$SCRCPY" ]; then
+  dialog "scrcpy 를 찾을 수 없습니다.\n\n터미널에서  brew install scrcpy  로 설치했는지 확인하세요."
+  exit 1
+fi
+[ -n "$ADB" ] && "$ADB" start-server >/dev/null 2>&1
+
+# 무선 기기 = IP:포트(콜론+숫자) 또는 무선디버깅 mDNS 이름(_adb-tls / _tcp)
+list_devices() { "$ADB" devices 2>/dev/null | awk 'NR>1 && $2=="device" {print $1}'; }
+first_wifi()   { list_devices | grep -E ':[0-9]+$|_adb-tls|_tcp' | head -1; }
+first_usb()    { list_devices | grep -vE ':[0-9]+$|_adb-tls|_tcp' | grep -E '.' | head -1; }
+
+# ── 유선 ─────────────────────────────────────────────
+run_usb() {
+  local dev; dev="$(first_usb)"
+  if [ -z "$dev" ]; then
+    dialog "USB로 연결된 기기가 없습니다.\n\n1. USB 케이블로 폰을 연결하세요.\n2. 폰: 개발자 옵션 > USB 디버깅 켜기\n3. 폰에 뜨는 'USB 디버깅 허용'에서 '항상 허용' 체크 후 허용."
+    exit 0
+  fi
+  notify "USB로 미러링 시작"
+  exec "$SCRCPY" -s "$dev" "$@"
+}
+
+# 맥 네이티브 Bonjour(dns-sd)로 서비스를 IP:포트로 해석 (adb mdns보다 안정적)
+# dns-sd는 스스로 종료 안 하므로 짧은 timeout으로 각 단계를 끊는다.
+DNS_T=1
+resolve_adb() {  # $1 = 서비스 타입
+  local svc="$1" inst line host port ip
+  inst=$(timeout $DNS_T dns-sd -B "$svc" 2>/dev/null | awk '/Add/{print $NF; exit}')
+  [ -z "$inst" ] && return 1
+  line=$(timeout $DNS_T dns-sd -L "$inst" "$svc" 2>/dev/null | grep "can be reached at" | head -1)
+  host=$(echo "$line" | sed -E 's/.*can be reached at ([^:]+):([0-9]+).*/\1/')
+  port=$(echo "$line" | sed -E 's/.*can be reached at ([^:]+):([0-9]+).*/\2/')
+  { [ -z "$host" ] || [ -z "$port" ]; } && return 1
+  ip=$(timeout $DNS_T dns-sd -G v4 "$host" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+  [ -z "$ip" ] && return 1
+  echo "$ip:$port"
+}
+
+# 연결 엔드포인트(IP:포트) 찾기 — 무선 디버깅 우선, classic tcpip 폴백
+find_mdns() {
+  local ep
+  ep="$(resolve_adb _adb-tls-connect._tcp)"; [ -n "$ep" ] && { echo "$ep"; return; }
+  ep="$(resolve_adb _adb._tcp)";             [ -n "$ep" ] && { echo "$ep"; return; }
+  # 최후 폴백: adb 내장 mdns
+  "$ADB" mdns services 2>/dev/null | grep -E '_adb-tls-connect|_adb\._tcp' \
+    | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+' | head -1
+}
+
+# 엔드포인트에 연결 시도 → 성공하면 그 값 echo
+try_connect() {  # $1 = ip:port
+  [ -z "$1" ] && return 1
+  "$ADB" connect "$1" 2>/dev/null | grep -qi "connected" && echo "$1"
+}
+
+# 조건 기반 폴링 자동연결: mDNS/adb가 준비될 때까지 최대 $1초 재시도.
+# 성공하면 엔드포인트를 echo하고 0 반환. (재부팅 직후 mDNS가 뜨는 데 몇 초 걸리는 문제 대응)
+auto_connect() {  # $1 = 최대 대기초 (기본 15)
+  local deadline=$(( $(date +%s) + ${1:-15} )) dev ep md
+  while :; do
+    # (a) adb 자체 mDNS 자동연결이 이미 붙여놨는가
+    dev="$(first_wifi)"; [ -n "$dev" ] && { dbg "auto_connect: 기존연결 '$dev'"; echo "$dev"; return 0; }
+    # (b) 마지막 연결 엔드포인트 (재부팅 안 했으면 유효)
+    if [ -n "$LAST_CONNECT" ]; then
+      ep="$(try_connect "$LAST_CONNECT")"; [ -n "$ep" ] && { dbg "auto_connect: LAST_CONNECT '$ep'"; echo "$ep"; return 0; }
+    fi
+    # (c) dns-sd(Bonjour)로 현재 IP:포트 탐색 → 연결
+    md="$(find_mdns)"; ep="$(try_connect "$md")"
+    [ -n "$ep" ] && { dbg "auto_connect: dns-sd '$ep'"; echo "$ep"; return 0; }
+    dbg "auto_connect 대기중... (find_mdns='$md', 남은 $(( deadline - $(date +%s) ))s)"
+    [ "$(date +%s)" -ge "$deadline" ] && return 1
+    sleep 1
+  done
+}
+
+# ── 무선 ─────────────────────────────────────────────
+run_wifi() {
+  local dev ep md
+
+  dbg "=== run_wifi 시작 (LAST_CONNECT='$LAST_CONNECT') ==="
+  dbg_devices
+  # A. 무입력 자동연결 — 조건 기반 폴링 (mDNS가 뜰 때까지 최대 15초 재시도)
+  notify "WiFi 연결 확인 중…"
+  ep="$(auto_connect 15)"
+  if [ -n "$ep" ]; then
+    dbg "A 적중: '$ep' → scrcpy"
+    save_cfg "${ep%:*}" "$LAST_PORT" "$ep"
+    notify "WiFi 미러링 시작 ($ep)"
+    exec "$SCRCPY" -s "$ep" "$@"
+  fi
+  dbg "A(자동연결 15s) 실패 → 페어링으로 진행"
+  pair_and_connect "$LAST_IP" "$LAST_PORT"
+}
+
+# ── 새 기기 페어링 (다른 기기 연결) ─────────────────────
+# 자동연결을 건너뛰고 곧바로 페어링 폼을 띄운다.
+run_new_pair() {
+  dbg "=== run_new_pair (새 기기) ==="
+  pair_and_connect "" ""     # 프리필 없이 빈 폼
+}
+
+# ── 페어링 폼 → adb pair → 그 IP로 연결 → scrcpy ─────────
+pair_and_connect() {  # $1=프리필IP $2=프리필포트
+  local out ip port code pairout ep deadline dev md ce
+  out="$("$PAIRDLG" "$1" "$2")" || exit 0   # 취소
+  IFS=$'\t' read -r ip port code <<< "$out"
+  if [ -z "$ip" ] || [ -z "$port" ] || [ -z "$code" ]; then
+    dialog "입력이 비었습니다. IP·포트·코드를 모두 입력하세요."
+    exit 0
+  fi
+
+  dbg "=== 페어링 시작: pair $ip:$port <code> ==="
+  pairout="$("$ADB" pair "$ip:$port" "$code" 2>&1)"
+  dbg "adb pair 출력: $(echo "$pairout" | tr '\n' '|')"
+  if ! echo "$pairout" | grep -qi "Successfully paired"; then
+    dbg "→ 페어링 실패로 종료"
+    dialog "페어링 실패.\n\n폰의 '페어링 코드로 기기 페어링' 화면을 다시 열고\nIP·포트·6자리 코드를 정확히 입력하세요.\n(포트·코드는 매번 새로 바뀝니다)"
+    exit 0
+  fi
+  save_cfg "$ip" "$port"
+  dbg "페어링 성공. '$ip' 기기로 연결 시도(폴링 20s)"; dbg_devices
+  notify "페어링 완료 — 연결 중…"
+
+  # 페어링한 그 IP의 연결 엔드포인트를 최대 20초 폴링 (다른 기기 아닌 이 기기로)
+  deadline=$(( $(date +%s) + 20 )); ep=""
+  while :; do
+    dev="$(list_devices | grep "^$ip:" | head -1)"; [ -n "$dev" ] && { ep="$dev"; break; }
+    md="$(find_mdns)"
+    case "$md" in "$ip":*) ep="$(try_connect "$md")"; [ -n "$ep" ] && break ;; esac
+    ep="$(try_connect "$ip:5555")"; [ -n "$ep" ] && break
+    dbg "페어링후 대기중 (find_mdns='$md', 남은 $(( deadline - $(date +%s) ))s)"
+    [ "$(date +%s)" -ge "$deadline" ] && { ep=""; break; }
+    sleep 1
+  done
+
+  # 폴백: 연결 IP:포트 직접 입력 (무선 디버깅 메인 화면 값)
+  if [ -z "$ep" ]; then
+    ce="$(osascript -e "text returned of (display dialog \"페어링은 완료됐습니다. ✅\n\n마지막으로, 폰의 '무선 디버깅' 메인 화면에 표시된\n'IP 주소 및 포트'를 입력하세요.\n(페어링 팝업 포트와 다른, 별도의 연결용 포트입니다)\n\n예) $ip:41234\" default answer \"$ip:\" with title \"scrcpy 무선 연결\")" 2>/dev/null)"
+    [ -z "$ce" ] && exit 0
+    ep="$(try_connect "$ce")"
+  fi
+  if [ -z "$ep" ]; then
+    dialog "연결에 실패했습니다.\n\n폰이 같은 WiFi에 있는지, '무선 디버깅'이 켜져 있는지 확인 후\n다시 시도해 주세요."
+    exit 0
+  fi
+
+  save_cfg "$ip" "$port" "$ep"
+  notify "WiFi 페어링·연결 완료 ($ep)"
+  exec "$SCRCPY" -s "$ep"
+}
+
+# ── 진입점 ──────────────────────────────────────────
+# 인자로 모드 직접 지정 가능(테스트/바로가기용): --wired / --wireless / --newpair
+case "$1" in
+  --wired)    shift; run_usb "$@" ;;
+  --wireless) shift; run_wifi "$@" ;;
+  --newpair)  shift; run_new_pair "$@" ;;
+esac
+
+# 기본: 연결 방식 선택 메뉴 (유선 / 무선 자동 / 새 기기 페어링)
+CH="$(osascript -e 'button returned of (display dialog "연결 방식을 선택하세요\n\nopenskill · 만든이 최주호\ngetinthere@naver.com" buttons {"🔌 유선", "📶 무선", "➕ 새 기기"} default button "📶 무선" with title "DroidCast" with icon note)' 2>/dev/null)"
+case "$CH" in
+  *유선*)   run_usb "$@" ;;
+  *무선*)   run_wifi "$@" ;;
+  *새*)     run_new_pair "$@" ;;
+  *)        exit 0 ;;   # 취소
+esac
