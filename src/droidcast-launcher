@@ -1,12 +1,17 @@
 #!/bin/bash
-# scrcpy 런처 — 유선/무선 선택 메뉴 + 무선 페어링 흐름
+# DroidCast 런처 — 유선/무선/새기기/연결해제
 # GUI 앱은 셸 PATH를 물려받지 않으므로 직접 지정한다.
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-
+SELF="$(cd "$(dirname "$0")" && pwd)"          # .../Contents/MacOS
+RES="$(cd "$SELF/../Resources" && pwd)"        # .../Contents/Resources
+BIN="$RES/bin"                                  # 번들 바이너리
+# 번들 내부 우선, 없으면 brew(개발머신) 폴백
+export PATH="$BIN:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+# 번들 서버가 있을 때만 지정(없는데 지정하면 scrcpy가 실패함 → 개발머신 폴백 보호)
+[ -f "$RES/scrcpy-server" ] && export SCRCPY_SERVER_PATH="$RES/scrcpy-server"
 SCRCPY="$(command -v scrcpy)"
 ADB="$(command -v adb)"
-HERE="$(cd "$(dirname "$0")/../Resources" && pwd)"
-PAIRDLG="$HERE/pair-dialog"
+export ADB                                       # scrcpy가 쓰는 adb 고정
+PAIRDLG="$RES/pair-dialog"
 
 CFG_DIR="$HOME/Library/Application Support/scrcpy-launcher"
 CFG="$CFG_DIR/last.conf"

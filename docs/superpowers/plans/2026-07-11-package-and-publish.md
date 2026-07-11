@@ -207,7 +207,8 @@ RES="$(cd "$SELF/../Resources" && pwd)"        # .../Contents/Resources
 BIN="$RES/bin"                                  # 번들 바이너리
 # 번들 내부 우선, 없으면 brew(개발머신) 폴백
 export PATH="$BIN:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-export SCRCPY_SERVER_PATH="$RES/scrcpy-server" # scrcpy가 서버를 번들에서 찾도록
+# 번들 서버가 있을 때만 지정(없는데 지정하면 scrcpy가 실패 → 개발머신 brew 폴백 보호)
+[ -f "$RES/scrcpy-server" ] && export SCRCPY_SERVER_PATH="$RES/scrcpy-server"
 SCRCPY="$(command -v scrcpy)"
 ADB="$(command -v adb)"
 export ADB                                       # scrcpy가 쓰는 adb 고정
