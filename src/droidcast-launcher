@@ -130,6 +130,20 @@ run_new_pair() {
   pair_and_connect "" ""     # 프리필 없이 빈 폼
 }
 
+# ── 기존 기기 연결 해제 ─────────────────────────────────
+run_disconnect() {
+  local wl
+  wl="$(list_devices | grep -E ':[0-9]+$|_adb-tls|_tcp' | tr '\n' ' ')"
+  pkill -x scrcpy 2>/dev/null          # 미러링 창 닫기
+  "$ADB" disconnect >/dev/null 2>&1    # 무선 adb 연결 전부 해제
+  dbg "run_disconnect: 해제한 무선기기=[$wl]"
+  if [ -n "$wl" ]; then
+    dialog "무선 연결을 해제했습니다.\n\n해제된 기기: $wl"
+  else
+    dialog "해제할 무선 연결이 없습니다."
+  fi
+}
+
 # ── 페어링 폼 → adb pair → 그 IP로 연결 → scrcpy ─────────
 pair_and_connect() {  # $1=프리필IP $2=프리필포트
   local out ip port code pairout ep deadline dev md ce
@@ -181,18 +195,25 @@ pair_and_connect() {  # $1=프리필IP $2=프리필포트
 }
 
 # ── 진입점 ──────────────────────────────────────────
-# 인자로 모드 직접 지정 가능(테스트/바로가기용): --wired / --wireless / --newpair
+# 인자로 모드 직접 지정 가능(테스트/바로가기용): --wired / --wireless / --newpair / --disconnect
 case "$1" in
-  --wired)    shift; run_usb "$@" ;;
-  --wireless) shift; run_wifi "$@" ;;
-  --newpair)  shift; run_new_pair "$@" ;;
+  --wired)      shift; run_usb "$@" ;;
+  --wireless)   shift; run_wifi "$@" ;;
+  --newpair)    shift; run_new_pair "$@" ;;
+  --disconnect) shift; run_disconnect "$@" ;;
 esac
 
-# 기본: 연결 방식 선택 메뉴 (유선 / 무선 자동 / 새 기기 페어링)
-CH="$(osascript -e 'button returned of (display dialog "연결 방식을 선택하세요\n\nopenskill · 만든이 최주호\ngetinthere@naver.com" buttons {"🔌 유선", "📶 무선", "➕ 새 기기"} default button "📶 무선" with title "DroidCast" with icon note)' 2>/dev/null)"
+# 기본: 연결 방식 선택 메뉴 (버튼 3개 제한을 넘어 choose from list 사용)
+CH="$(osascript \
+  -e 'set opts to {"🔌 유선 연결", "📶 무선 자동 연결", "➕ 새 기기 페어링", "⛔️ 연결 해제"}' \
+  -e 'set p to "연결 방식을 선택하세요" & return & "openskill · 만든이 최주호 · getinthere@naver.com"' \
+  -e 'set r to choose from list opts with title "DroidCast" with prompt p default items {"📶 무선 자동 연결"} OK button name "선택" cancel button name "취소"' \
+  -e 'if r is false then return ""' \
+  -e 'return item 1 of r' 2>/dev/null)"
 case "$CH" in
   *유선*)   run_usb "$@" ;;
   *무선*)   run_wifi "$@" ;;
   *새*)     run_new_pair "$@" ;;
+  *해제*)   run_disconnect "$@" ;;
   *)        exit 0 ;;   # 취소
 esac
