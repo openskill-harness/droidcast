@@ -24,19 +24,6 @@ scrcpy/adb 기반이라 **안드로이드만** 됩니다. **아이폰(iOS)은 �
 
 **무선 최초 연결(페어링):** 폰에서 `설정 > 개발자 옵션 > 무선 디버깅 > "페어링 코드로 기기 페어링"` 을 열고, 뜨는 **IP · 포트 · 6자리 코드**를 앱 폼에 입력하면 됩니다. 한 번 페어링하면 이후엔 자동 연결됩니다(무선 디버깅이 켜져 있는 한).
 
-## 빌드 (개발자용)
-```bash
-brew install dylibbundler librsvg scrcpy android-platform-tools
-build/build-app.sh      # dist/DroidCast.app 생성 (자체포함)
-build/make-dmg.sh       # dist/DroidCast-x.y.z.dmg 생성
-```
-
-## 구성
-- `src/droidcast-launcher` — 메뉴·자동연결·페어링 오케스트레이션 (bash)
-- `src/pair-dialog.swift` — IP·포트·코드 3칸 페어링 폼 (Swift/AppKit)
-- `build/build-app.sh` — adb·scrcpy·dylib 임베드 + ad-hoc 서명
-- `build/make-dmg.sh` — dmg 패키징
-
 ## 라이선스
 - 우리 코드: **MIT** ([LICENSE](LICENSE))
 - 번들 구성요소: scrcpy·adb(Apache-2.0), FFmpeg(GPL/LGPL), SDL3(zlib), libusb(LGPL) — [THIRD_PARTY_LICENSES/](THIRD_PARTY_LICENSES) 참고
